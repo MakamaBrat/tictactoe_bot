@@ -1,0 +1,12 @@
+[project]
+name = "tictactoe-bot"
+version = "1.0.0"
+description = "Telegram inline bot with two-player games"
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.13,<4",
+]
+
+# Vercel entrypoint: the handler class in api/webhook.py
+[tool.vercel]
+entrypoint = "api.webhook:handler"
