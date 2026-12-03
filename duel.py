@@ -13,6 +13,7 @@ import random
 from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
+import fatality
 from common import edit, finished_keyboard, identify, locks, stake_text, storage
 
 A, B = "a", "b"   # a — создатель, стреляет первым
@@ -31,6 +32,8 @@ PARTS = [
     ("🍒 Пах", "пах", "пах", (20, 30)),
     ("🦵 Л.нога", "левая нога", "левую ногу", (12, 18)),
     ("П.нога 🦵", "правая нога", "правую ногу", (12, 18)),
+    # 8 — кнопки нет (попа входит в «Пах»), запись оставлена для уже начатых партий
+    ("🍑 Попа", "попа", "попу", (14, 22)),
 ]
 # раскладка кнопок «человечком»; None — пустая кнопка
 LAYOUT = [
@@ -68,6 +71,9 @@ HIT = {
     7: ["Правая голень {v} хрустит, кость торчит наружу как зубочистка из бутерброда.",
         "{s} попадает {v} в пятку. {v} скачет на одной ноге и орёт на весь чат.",
         "Пуля выбивает {v} коленную чашечку, та улетает куда-то в кусты."],
+    8: ["Пуля входит {v} в ягодицу. Сидеть теперь {v} будет только на одной половинке.",
+        "{s} простреливает {v} попу навылет. Дырок там теперь на одну больше, чем задумано природой.",
+        "Пуля застревает у {v} в заднице. {v} орёт так, что в соседнем селе крестятся."],
 }
 BLOCK = [
     "{v} подставляет железку под {part} — пуля звонко рикошетит и улетает в закат. {s} матерится.",
@@ -92,15 +98,159 @@ RULES = ("Раунд: один стреляет, другой защищаетс
          "стрелок — куда целится, защитник — что прикрывает. Угадал — блок. "
          "Потом роли меняются. 100 HP, кто первым умер — проиграл.")
 
+# ---------------------------------------------------------------- 💦 флирт-дуэль (18+)
+# Водяные пистолеты вместо настоящих: без крови, игриво и с намёками.
+FLIRT_HIT = {
+    0: ["Струя прямо в лицо! {v} отплёвывается, но уголки губ выдают — понравилось 😏",
+        "{s} метко попадает {v} в лоб и посылает воздушный поцелуй. {v} делает вид, что злится 😤💋",
+        "Вода стекает по волосам {v}. Мокрый вид {v} так идёт, что {s} забывает перезарядиться 🙈"],
+    1: ["Струя по руке — {v} роняет пистолет и игриво грозит пальчиком ☝️",
+        "{s} попадает {v} в плечо, мокрая ткань липнет к коже. {v} показывает язык 😛"],
+    2: ["Струя попадает {v} прямо в грудь — футболка мгновенно промокает, и соски предательски "
+        "проступают сквозь ткань. {v} краснеет и прикрывается руками 🙈",
+        "Мокрое пятно на груди {v} растёт, соски недвусмысленно проступают. {s} забывает, куда целился 😳",
+        "{v} ахает от холодной воды на груди — соски тут же реагируют, а щёки заливаются краской 💦"],
+    3: ["Мокрый рукав облепляет руку {v}. {v} медленно его закатывает, глядя {s} прямо в глаза 😏",
+        "{s} попадает {v} в ладонь — {v} стряхивает капли прямо в лицо {s}. Квиты 😜"],
+    4: ["Струя попадает {v} точно в пупок 🎯 Мокрая футболка облепляет животик, и {s} откровенно залипает 😏",
+        "Холодная вода стекает по животу {v} — {v} втягивает его с тихим «ах», по коже бегут мурашки 💦",
+        "{v} приподнимает мокрую футболку, чтобы выжать, — на секунду мелькает голый животик. "
+        "{s} забывает, как дышать 😳",
+        "Струя щекочет {v} живот — {v} визжит, хихикает и сгибается пополам. Покерфейс потерян 😆",
+        "{s} целится в пупок и попадает. «Снайпер…» — мурлычет {v}, медленно стряхивая капли с живота 😼",
+        # удар струёй: перехват дыхания, слюна
+        "Мощная струя бьёт {v} точно в живот — {v} сгибается пополам, дыхание перехватывает, "
+        "с губ срывается капелька слюны. «Нечестно…» — сипло выдыхает {v} 😵‍💫",
+        "Бах — струя в упор в солнышко! {v} хватает ртом воздух, вытирает слюну с подбородка "
+        "и смотрит на {s} с обидой и восхищением одновременно 🥴",
+        "Струя врезается {v} в пресс, {v} охает и складывается. Пару секунд только сбитое дыхание "
+        "и тоненькая ниточка слюны… «Ещё раз так сделаешь — поцелую» 😤💋"],
+    # пах (спереди) — завуалированно и мило: мокрые шорты, бельё, «слишком чувствительно»
+    5: ["Струя ниже пояса — мокрые шорты {v} просвечивают, и становится видно бельё с котиками 🐱 "
+        "{v} заливается краской: «Не смотри!»",
+        "{s} попадает ниже пояса. {v} прикрывается ладошками и пищит: "
+        "«Это было ниже пояса… в прямом смысле!» 🙈",
+        "Из-под мокрых шорт {v} выглядывает резинка белья в сердечках 💕 "
+        "{s} делает вид, что ничего не заметил(а), но улыбается до ушей 😇",
+        "Мокрые светлые шорты {v} становятся почти прозрачными — сквозь них проступает тонкое кружево 🤍 "
+        "{s} резко находит потолок очень интересным 😇",
+        "Сквозь намокшую ткань у {v} проглядывает кружевное бельё с крошечным бантиком спереди 🎀 "
+        "«Ну и что ты там разглядываешь?» — смущённо фыркает {v} 😳",
+        "Ай! Струя бьёт ниже пояса — {v} подскакивает, сводит коленки и шепчет: "
+        "«Туда нельзя… это слишком чувствительно» 🥺",
+        "Холодная вода ниже пояса — {v} вздрагивает всем телом и тихо охает. "
+        "«Предупреждать надо!» — краснеет {v} до самых ушей 😳",
+        "Мокрая ткань облепляет бёдра {v}, повторяя каждый изгиб. {s} громко сглатывает и роняет пистолет 😏",
+        "Струя ниже пояса! {v} отпрыгивает, а на шортах расплывается пятно в форме сердечка. "
+        "«Это знак», — подмигивает {s} 😏"],
+    # попа — игриво и мило
+    8: ["Струя прямо по попе! {v} подпрыгивает с визгом, на шортах остаётся мокрый отпечаток. "
+        "«Ты специально!» 🍑",
+        "Мокрые шорты облепляют попу {v}, сквозь ткань проступает кружевной край белья. "
+        "{v} оглядывается через плечо: «Насмотрелся?» 😏",
+        "Звонкий шлепок струи по попе! {v} краснеет до ушей и прикрывается ладошками сзади 🙈",
+        "Струя по попе — {v} ойкает, а ровно посередине шорт расцветает мокрое сердечко 💕",
+        "{s} попадает {v} точно в попу. {v} потирает пострадавшее место и обещает отомстить… "
+        "тем же способом 😈",
+        "Мокрая ткань обрисовывает каждый изгиб попы {v}. Следующий выстрел {s} уходит мимо — "
+        "засмотрелся 😳",
+        "{v} поворачивается спиной, чтобы увернуться, и получает струю прямо в попу. "
+        "Сквозь мокрые шорты виднеются трусики в клубничку 🍓 «Только никому!» 🤫"],
+    6: ["Струя по ногам — {v} прыгает на одной ножке в хлюпающих носках 🧦",
+        "{s} попадает {v} в коленку. {v} картинно падает и требует поцелуй для исцеления 💋"],
+    7: ["{v} получает струю в пятку и с визгом подпрыгивает прямо в объятия {s} 🤭",
+        "Мокрая штанина липнет к ноге {v}. {v} выставляет ногу вперёд: «Нравится вид?» 😏"],
+}
+# «Пах» — это и перед, и попа: при попадании реплика выбирается случайно из обоих списков
+HIT[5] = HIT[5] + HIT[8]
+FLIRT_HIT[5] = FLIRT_HIT[5] + FLIRT_HIT[8]
+
+FLIRT_BLOCK = [
+    "{v} закрывается подносом — струя отскакивает прямо в лицо {s}. Мокро и унизительно 😂",
+    "{v} ловко уворачивается от выстрела в {part} и подмигивает 😉",
+    "{s} целится в {part}, но {v} прикрывается и шепчет: «Не так быстро, красавчик» 😏",
+]
+FLIRT_MISS = [
+    "{s} так засмотрелся на {v}, что промахнулся мимо всего 🙈",
+    "Пистолет {s} жалобно пшикает пустотой. {v} снисходительно улыбается 😏",
+    "Струя {s} улетает в потолок и капает на голову самому стрелку. {v} хохочет 😂",
+]
+FLIRT_CRIT = [
+    "💦 ДВОЙНОЙ ЗАЛП! {v} промокает до нитки и уже не пытается это скрыть 😳",
+    "💦 ПРЯМОЕ ПОПАДАНИЕ! {v} взвизгивает так, что соседи стучат по батарее 🔥",
+]
+FLIRT_END = [
+    "🏳️ {v} промок(ла) до нитки и сдаётся: «Ладно, ты победил(а)… полотенце принесёшь?» 😏",
+    "💦 {v} падает на диван мокрым и счастливым, требуя реванш. И, может быть, поцелуй 💋",
+    "🏳️ {v} машет мокрым полотенцем — сдаюсь! {s} гордо дует на ствол водяного пистолета 😎",
+]
+# Одежда во флирт-дуэли: каждое повторное попадание в ту же зону — следующая стадия.
+# зона -> (что это, [стадия 1, стадия 2, стадия 3])
+OUTFIT = {
+    0: ("причёска", ["мокрая 💦", "растрёпана 🩹", "полный хаос ✨"]),
+    1: ("левый рукав", ["мокрый 💦", "порван 🩹", "оторван, плечо голое ✨"]),
+    2: ("футболка на груди", ["мокрая 💦", "порвана 🩹", "в лоскутках ✨"]),
+    3: ("правый рукав", ["мокрый 💦", "порван 🩹", "оторван, плечо голое ✨"]),
+    4: ("футболка на животе", ["мокрая 💦", "задралась 🩹", "животик голый ✨"]),
+    5: ("шорты", ["мокрые 💦", "лопнули по шву 🩹", "видно бельё ✨"]),
+    6: ("левая штанина", ["мокрая 💦", "порвана 🩹", "нога голая до бедра ✨"]),
+    7: ("правая штанина", ["мокрая 💦", "порвана 🩹", "нога голая до бедра ✨"]),
+}
+# что происходит, когда зона доходит до стадии 2 и 3
+OUTFIT_EVENTS = {
+    0: {2: ["💇 Резинка слетает, мокрые волосы {v} рассыпаются по плечам 💦"],
+        3: ["💇 Причёска {v} — полный хаос, тушь слегка потекла… но {v} выглядит только милее 😏"]},
+    1: {2: ["👕 Левый рукав {v} с треском рвётся по шву 💦"],
+        3: ["✨ Левый рукав окончательно отрывается — голое плечо {v} покрывается мурашками 😏"]},
+    2: {2: ["👕 Ткань на груди {v} с треском расходится по шву — в прорехе мелькает кружево 🙈",
+            "👕 Футболка {v} рвётся на груди. {v} поспешно придерживает её ладошкой 😳"],
+        3: ["✨ От футболки {v} остаются мокрые лоскутки, которые почти ничего не прикрывают. "
+            "{v} скрещивает руки на груди и заливается краской 😳",
+            "✨ Футболка {v} окончательно сдаётся. {v} прикрывается руками: «Это уже нечестно!» 🙈"]},
+    3: {2: ["👕 Правый рукав {v} с треском рвётся по шву 💦"],
+        3: ["✨ Правый рукав улетает вслед за струёй — голое плечо {v} блестит от воды 😏"]},
+    4: {2: ["👕 Футболка {v} задирается и рвётся снизу — животик почти весь на виду 😏"],
+        3: ["✨ Животик {v} полностью оголён, мокрый пупок блестит. {s} забывает, что это дуэль 😳",
+            "✨ Футболка на животе {v} превращается в топик. Очень короткий топик 😏"]},
+    5: {2: ["👕 Шорты {v} предательски лопаются по шву 🙈"],
+        3: ["✨ Шорты {v} держатся на честном слове — бельё полностью на виду. {v} прикрывается ладошками 😳",
+            "✨ От шорт {v} остались клочки ткани на кружевном белье. {s} краснеет сильнее, чем {v} 🙈"]},
+    6: {2: ["👕 Левая штанина {v} рвётся до колена 💦"],
+        3: ["✨ Левая штанина разорвана до бедра — голая ножка {v} на виду, {s} присвистывает 😏"]},
+    7: {2: ["👕 Правая штанина {v} рвётся до колена 💦"],
+        3: ["✨ Правая штанина разорвана до бедра. {v} выставляет ножку: «Ну, любуйся» 😏"]},
+}
+
+
+def outfit_zone(part: int) -> int:
+    return 5 if part == 8 else part  # «попа» входит в «Пах» → шорты
+
+
+FLIRT_RULES = ("Водяные пистолеты! Раунд: один стреляет, другой прикрывается. Оба тайно жмут часть тела. "
+               "Угадал — блок. Потом роли меняются. 100 «сухости», кто первым промок — проиграл. 18+")
+
 router = Router()
+
+
+def texts(game: dict) -> dict:
+    if game.get("flirt"):
+        return {"hit": FLIRT_HIT, "block": FLIRT_BLOCK, "miss": FLIRT_MISS,
+                "crit": FLIRT_CRIT, "end": FLIRT_END}
+    return {"hit": HIT, "block": BLOCK, "miss": MISS, "crit": CRIT, "end": DEATH}
+
+
+def prefix(game: dict) -> str:
+    """У флирт-дуэли свой префикс в кнопках — чтобы первое нажатие знало режим."""
+    return "dl" if game.get("flirt") else "d"
 
 
 def other(side: str) -> str:
     return B if side == A else A
 
 
-def new_game(a: dict, b: dict | None = None, stake: str | None = None) -> dict:
-    return {"type": "duel", A: a, B: b, "stake": stake, "hp": {A: HP_MAX, B: HP_MAX},
+def new_game(a: dict, b: dict | None = None, stake: str | None = None, flirt: bool = False) -> dict:
+    return {"type": "duel", "flirt": flirt, "fatal": None, A: a, B: b, "stake": stake,
+            "hp": {A: HP_MAX, B: HP_MAX},
             "wounds": {A: [], B: []}, "shooter": A, "aim": None, "block": None,
             "round": 1, "log": "", "finished": False, "winner": None}
 
@@ -119,16 +269,26 @@ def hp_bar(hp: int) -> str:
 
 def fighter(game: dict, side: str) -> str:
     hp = game["hp"][side]
-    icon = "💀" if hp <= 0 else "🤠"
-    line = f"{icon} {name_of(game, side)}  ❤️ {hp}\n{hp_bar(hp)}"
-    if game["wounds"][side]:
+    flirt = game.get("flirt")
+    if flirt:
+        icon = "🫠" if hp <= 0 else "😏"
+        line = f"{icon} {name_of(game, side)}  💧 сухость {hp}\n{hp_bar(hp)}"
+    else:
+        icon = "💀" if hp <= 0 else "🤠"
+        line = f"{icon} {name_of(game, side)}  ❤️ {hp}\n{hp_bar(hp)}"
+    if game["wounds"][side] and flirt:
+        hits = [outfit_zone(i) for i in game["wounds"][side]]
+        items = [f"{OUTFIT[z][0]}: {OUTFIT[z][1][min(hits.count(z), 3) - 1]}" for z in dict.fromkeys(hits)]
+        line += "\n👕 " + " · ".join(items)
+    elif game["wounds"][side]:
         wounds = ", ".join(dict.fromkeys(PARTS[i][1] for i in game["wounds"][side]))
         line += f"\n🩸 {wounds}"
     return line
 
 
 def render_text(game: dict) -> str:
-    title = "🔫 <b>Дуэль</b>" + ("" if game["finished"] else f" · раунд {game['round']}")
+    name = "💦 <b>Флирт-дуэль</b> 18+" if game.get("flirt") else "🔫 <b>Дуэль</b>"
+    title = name + ("" if game["finished"] else f" · раунд {game['round']}")
     parts = [title, f"{fighter(game, A)}\n\nvs.\n\n{fighter(game, B)}"]
     if game["log"]:
         parts.append(game["log"])
@@ -138,6 +298,8 @@ def render_text(game: dict) -> str:
         stake = stake_text(game, name_of(game, w), name_of(game, other(w)))
         if stake:
             parts.append(stake)
+        if game.get("flirt"):
+            parts.append(fatality_text(game))
     else:
         stake = stake_text(game)
         if stake:
@@ -150,10 +312,47 @@ def render_text(game: dict) -> str:
     return "\n\n".join(parts)
 
 
+def fatality_text(game: dict) -> str:
+    w, l = name_of(game, game["winner"]), name_of(game, other(game["winner"]))
+    fatal = game.get("fatal")
+    if not fatal:
+        return f"😈 {w} может устроить {l} <b>фаталити</b> — жми кнопку 💋"
+    if fatal["part"] is None:
+        return f"💋 <b>ФАТАЛИТИ!</b> {w} выбирает, какой части тела {l} достанется…"
+    part = fatality.PARTS[fatal["part"]][1]
+    if fatal["action"] is None:
+        return f"💋 <b>ФАТАЛИТИ!</b> {w} выбирает {part}. Теперь — чем мучить?"
+    title, story = fatality.STORIES[(fatal["part"], fatal["action"])]
+    return f"💋 <b>ФАТАЛИТИ: «{title}»</b>\n{story.format(w=w, l=l)}"
+
+
+def fatality_buttons(game: dict, pre: str) -> list[list[InlineKeyboardButton]] | None:
+    """Кнопки выбора части тела / воздействия, пока фаталити не завершено."""
+    fatal = game.get("fatal")
+    if not fatal:
+        return [[InlineKeyboardButton(text="💋 Фаталити", callback_data=pre + "fx")]]
+    if fatal["part"] is None:
+        items, code = fatality.PARTS, "fp"
+    elif fatal["action"] is None:
+        items, code = fatality.ACTIONS, "fa"
+    else:
+        return None
+    buttons = [InlineKeyboardButton(text=label, callback_data=f"{pre}{code}{i}")
+               for i, (label, _) in enumerate(items)]
+    return [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+
+
 def keyboard(game: dict, creator_id: int) -> InlineKeyboardMarkup:
+    pre = f"{prefix(game)}:{creator_id}:"
     if game["finished"]:
-        return finished_keyboard(f"d:{creator_id}:again")
-    pre = f"d:{creator_id}:"
+        final = finished_keyboard(pre + "again")
+        if game.get("flirt"):
+            fatal_rows = fatality_buttons(game, pre)
+            if fatal_rows and game.get("fatal"):  # идёт выбор — показываем только его
+                return InlineKeyboardMarkup(inline_keyboard=fatal_rows)
+            if fatal_rows:
+                return InlineKeyboardMarkup(inline_keyboard=fatal_rows + final.inline_keyboard)
+        return final
     rows = []
     for layout_row in LAYOUT:
         rows.append([
@@ -177,21 +376,27 @@ def resolve(game: dict) -> None:
     header = (f"🎯 {names['s']} целится в {PARTS[aim][2]}\n"
               f"🛡 {names['v']} прикрывает {PARTS[block][2]}")
 
+    t = texts(game)
     if aim == block:
-        text = random.choice(BLOCK).format(**names)
+        text = random.choice(t["block"]).format(**names)
     elif random.random() < MISS_CHANCE:
-        text = random.choice(MISS).format(**names)
+        text = random.choice(t["miss"]).format(**names)
     else:
         dmg = random.randint(*PARTS[aim][3])
-        text = random.choice(HIT[aim]).format(**names)
+        text = random.choice(t["hit"][aim]).format(**names)
         if random.random() < CRIT_CHANCE:
             dmg = int(dmg * 1.5)
-            text += "\n" + random.choice(CRIT).format(**names)
+            text += "\n" + random.choice(t["crit"]).format(**names)
         game["hp"][v] = max(0, game["hp"][v] - dmg)
         game["wounds"][v].append(aim)
-        text += f"\n<b>−{dmg} HP</b>"
+        if game.get("flirt"):  # одежда портится: 2-е и 3-е попадание в зону — новое событие
+            zone = outfit_zone(aim)
+            level = [outfit_zone(i) for i in game["wounds"][v]].count(zone)
+            if level in (2, 3):
+                text += "\n" + random.choice(OUTFIT_EVENTS[zone][level]).format(**names)
+        text += f"\n<b>−{dmg} {'сухости' if game.get('flirt') else 'HP'}</b>"
         if game["hp"][v] == 0:
-            text += "\n\n" + random.choice(DEATH).format(**names)
+            text += "\n\n" + random.choice(t["end"]).format(**names)
             game["finished"], game["winner"] = True, s
 
     game["log"] = f"{header}\n\n{text}"
@@ -201,24 +406,28 @@ def resolve(game: dict) -> None:
         game["round"] += 1
 
 
-@router.callback_query(F.inline_message_id, F.data.startswith("d:"))
+@router.callback_query(F.inline_message_id, F.data.startswith(("d:", "dl:")))
 async def on_action(cb: CallbackQuery, bot: Bot):
     gid = cb.inline_message_id
-    _, creator_raw, action = cb.data.split(":")
+    mode, creator_raw, action = cb.data.split(":")
     creator_id = int(creator_raw)
+    flirt = mode == "dl"
 
     if action == "help":
-        return await cb.answer(RULES, show_alert=True)
+        return await cb.answer(FLIRT_RULES if flirt else RULES, show_alert=True)
     if action == "n":
         return await cb.answer()
 
     async with locks[gid]:
         game = storage.get_game(gid)
         if game is None:
-            game = new_game({"id": creator_id, "name": storage.get_name(creator_id) or "Игрок"})
+            game = new_game({"id": creator_id, "name": storage.get_name(creator_id) or "Игрок"},
+                            flirt=flirt)
 
         if action == "again":
             return await rematch(cb, bot, gid, game)
+        if action.startswith("f"):
+            return await do_fatality(cb, bot, gid, game, action, creator_id)
         if game["finished"]:
             return await cb.answer("Дуэль окончена, тут уже некого спасать")
 
@@ -250,13 +459,39 @@ async def on_action(cb: CallbackQuery, bot: Bot):
     await cb.answer(answer)
 
 
+async def do_fatality(cb: CallbackQuery, bot: Bot, gid: str, game: dict, action: str, creator_id: int):
+    if not (game["finished"] and game.get("flirt") and game.get("winner")):
+        return await cb.answer("Фаталити — только после победы во флирт-дуэли 😏")
+    if cb.from_user.id != game[game["winner"]]["id"]:
+        return await cb.answer("Фаталити выбирает победитель 😏 Тебе остаётся только ждать…")
+
+    fatal = game.get("fatal")
+    if action == "fx":
+        if fatal:
+            return await cb.answer("Фаталити уже начато")
+        game["fatal"] = {"part": None, "action": None}
+        answer = "💋 Выбирай часть тела"
+    elif action.startswith("fp") and fatal and fatal["part"] is None:
+        fatal["part"] = int(action[2:])
+        answer = f"Выбрано: {fatality.PARTS[fatal['part']][0]}. Теперь — чем?"
+    elif action.startswith("fa") and fatal and fatal["part"] is not None and fatal["action"] is None:
+        fatal["action"] = int(action[2:])
+        answer = "💋 ФАТАЛИТИ!"
+    else:
+        return await cb.answer("Это уже выбрано")
+
+    storage.save_game(gid, game)
+    await redraw(bot, gid, game, creator_id)
+    await cb.answer(answer)
+
+
 async def rematch(cb: CallbackQuery, bot: Bot, gid: str, game: dict):
     if not game["finished"]:
         return await cb.answer("Реванш уже идёт!")
     if cb.from_user.id not in {game[A]["id"], game[B]["id"] if game[B] else None}:
         return await cb.answer("Реванш могут начать только дуэлянты", show_alert=True)
     # первым теперь стреляет тот, кто стрелял вторым
-    new = new_game(game[B], game[A], game.get("stake"))
+    new = new_game(game[B], game[A], game.get("stake"), flirt=bool(game.get("flirt")))
     storage.save_game(gid, new)
     await redraw(bot, gid, new, new[A]["id"])
     await cb.answer("Новая дуэль! Заряжай")
