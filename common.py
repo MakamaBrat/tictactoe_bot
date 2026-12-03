@@ -132,10 +132,23 @@ class RedisStorage:
         self._set(f"name:{uid}", name)
 
     def try_lock(self, key: str, ttl_ms: int) -> bool:
-        return self.command("SET", key, "1", "NX", "PX", ttl_ms) == "OK"
+        res = self.command("SET", key, "1", "NX", "PX", ttl_ms)
+        return res is True or res == "OK"  # REST отвечает "OK", библиотека redis — True
 
     def unlock(self, key: str) -> None:
         self.command("DEL", key)
+
+
+class RedisUrlStorage(RedisStorage):
+    """Обычный Redis по адресу redis://… или rediss://… (переменная REDIS_URL или KV_URL)."""
+
+    def __init__(self, url: str):
+        import redis  # нужен только в этом режиме
+
+        self.client = redis.Redis.from_url(url, decode_responses=True, socket_timeout=10)
+
+    def command(self, *args):
+        return self.client.execute_command(*args)
 
 
 def make_storage():
@@ -143,9 +156,12 @@ def make_storage():
     token = os.getenv("UPSTASH_REDIS_REST_TOKEN") or os.getenv("KV_REST_API_TOKEN")
     if url and token:
         return RedisStorage(url, token)
+    redis_url = os.getenv("REDIS_URL") or os.getenv("KV_URL")
+    if redis_url:
+        return RedisUrlStorage(redis_url)
     if os.getenv("VERCEL"):
-        raise RuntimeError("На Vercel нужна база Upstash Redis: подключи её во вкладке Storage "
-                           "(переменные UPSTASH_REDIS_REST_URL/TOKEN или KV_REST_API_URL/TOKEN)")
+        raise RuntimeError("Не подключена база Redis. В Vercel: Storage → Create Database → "
+                           "Upstash (Redis) → Connect to project, потом Redeploy")
     return SqliteStorage(DB_PATH)
 
 
