@@ -32,7 +32,7 @@ import roulette
 import rps
 import tickle
 import tictactoe
-from common import STAKE_MAX_LEN, STAKE_PRESETS, locks, short_name, storage
+from common import STAKE_MAX_LEN, STAKE_PRESETS, locks, short_name, spoiler, storage
 
 router = Router()
 
@@ -90,7 +90,7 @@ def game_result(key: str, me: dict) -> InlineQueryResultArticle:
 def stake_result(me: dict, stake: str) -> InlineQueryResultArticle:
     """Игра на ставку: в чат уходит сообщение со ставкой и кнопками выбора игры."""
     code = storage.save_stake(stake)
-    text = (f"🎯 <b>Игра на ставку</b>\n\nНа кону: <b>{html.escape(stake)}</b>\n\n"
+    text = (f"🎯 <b>Игра на ставку</b>\n\nНа кону: {spoiler(stake)}\n\n"
             f"{html.escape(me['name'])} выбирает игру 👇")
     buttons = [InlineKeyboardButton(text=title, callback_data=f"s:{me['id']}:{code}:{key}")
                for key, (_, title, _) in GAMES.items()]

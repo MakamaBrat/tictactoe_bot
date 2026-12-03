@@ -235,17 +235,22 @@ STAKE_PRESETS = [
 STAKE_MAX_LEN = 40
 
 
+def spoiler(text: str) -> str:
+    """Текст под спойлером Telegram (видно, только если нажать), жирным."""
+    return f"<tg-spoiler><b>{html.escape(text)}</b></tg-spoiler>"
+
+
 def stake_text(game: dict, winner_name: str | None = None, loser_name: str | None = None) -> str:
     """Строка про ставку под игрой. Пустая, если ставки нет. Имена — уже экранированные."""
     stake = game.get("stake")
     if not stake:
         return ""
-    stake = html.escape(stake)
+    stake = spoiler(stake)
     if not game["finished"]:
-        return f"🎯 На кону: <b>{stake}</b>"
+        return f"🎯 На кону: {stake}"
     if not winner_name:
-        return f"🤝 Ставка не разыграна, все при своих: <b>{stake}</b>"
-    return f"😈 Ставка проиграна! Должок: {loser_name} ➜ {winner_name}\n<b>{stake}</b>"
+        return f"🤝 Ставка не разыграна, все при своих: {stake}"
+    return f"😈 Ставка проиграна! Должок: {loser_name} ➜ {winner_name}\n{stake}"
 
 
 def short_name(user) -> str:
