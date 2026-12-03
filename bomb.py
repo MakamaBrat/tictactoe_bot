@@ -10,7 +10,7 @@ import random
 from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
-from common import edit, finished_keyboard, identify, locks, stake_text, storage
+from common import edit, finished_keyboard, game_id, identify, locks, stake_text, storage
 
 A, B = "a", "b"
 WIRES = ["🔴", "🟠", "🟡", "🟢", "🔵", "🟣"]
@@ -123,9 +123,9 @@ def cut(game: dict, side: str, wire: int) -> str:
     return "Пусто... пронесло"
 
 
-@router.callback_query(F.inline_message_id, F.data.startswith("w:"))
+@router.callback_query(F.data.startswith("w:"))
 async def on_action(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     _, creator_raw, action = cb.data.split(":")
     creator_id = int(creator_raw)
     if action == "help":

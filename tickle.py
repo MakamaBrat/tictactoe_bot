@@ -13,7 +13,7 @@ import random
 from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
-from common import edit, finished_keyboard, identify, locks, stake_text, storage
+from common import edit, finished_keyboard, game_id, identify, locks, stake_text, storage
 
 T, V = "a", "b"   # T — щекотун (создатель), V — жертва
 POKER_MAX = 100
@@ -165,9 +165,9 @@ def resolve(game: dict) -> None:
     game["log"] = f"{head}\n{text}"
 
 
-@router.callback_query(F.inline_message_id, F.data.startswith("f:"))
+@router.callback_query(F.data.startswith("f:"))
 async def on_action(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     _, creator_raw, action = cb.data.split(":")
     creator_id = int(creator_raw)
     if action == "help":

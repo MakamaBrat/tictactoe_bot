@@ -26,6 +26,7 @@ from aiogram.types import (
 )
 
 import air_battle
+import autoplay
 import bomb
 import duel
 import flirt_duel
@@ -33,7 +34,7 @@ import roulette
 import rps
 import tickle
 import tictactoe
-from common import STAKE_MAX_LEN, STAKE_PRESETS, locks, short_name, spoiler, storage
+from common import game_id, locks, short_name, spoiler, STAKE_MAX_LEN, STAKE_PRESETS, storage
 
 router = Router()
 
@@ -41,9 +42,10 @@ router = Router()
 @router.message(CommandStart())
 async def cmd_start(message: Message, bot: Bot):
     me = await bot.me()
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="👫 Играть с другом", switch_inline_query=""),
-    ]])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👫 Играть с другом", switch_inline_query="")],
+        [InlineKeyboardButton(text="🧪 Потренироваться с ботом", callback_data="testmenu")],
+    ])
     await message.answer(
         "Привет! Я бот для игр на двоих прямо в чате:\n"
         "❌⭕ <b>Крестики-нолики</b>\n"
@@ -57,7 +59,8 @@ async def cmd_start(message: Message, bot: Bot):
         "🎯 Можно играть на ставку: пупок, обнимашки, мостик, щекотка или своя — "
         "напиши её после имени бота\n\n"
         f"Напиши <code>@{me.username}</code> в любом чате и выбери игру, "
-        "или нажми кнопку ниже 👇",
+        "или нажми кнопку ниже 👇\n\n"
+        "🧪 Потренироваться против бота: /test",
         reply_markup=kb,
     )
 
@@ -125,9 +128,9 @@ async def inline_games(query: InlineQuery):
     await query.answer(results[:50], cache_time=1, is_personal=True)
 
 
-@router.callback_query(F.inline_message_id, F.data.startswith("s:"))
+@router.callback_query(F.data.startswith("s:"))
 async def on_pick_game(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     _, creator_raw, code, key = cb.data.split(":")
     creator_id = int(creator_raw)
     creator_name = storage.get_name(creator_id) or "Игрок"
@@ -162,7 +165,8 @@ def create_dispatcher() -> Dispatcher:
     """Вызывать один раз на процесс: роутер нельзя подключить к двум диспетчерам."""
     dp = Dispatcher()
     dp.include_routers(router, tictactoe.router, air_battle.router, duel.router,
-                       roulette.router, rps.router, bomb.router, tickle.router)
+                       roulette.router, rps.router, bomb.router, tickle.router, autoplay.router)
+    dp.callback_query.middleware(autoplay.AutoplayMiddleware())  # в тест-режиме бот ходит сам
     return dp
 
 

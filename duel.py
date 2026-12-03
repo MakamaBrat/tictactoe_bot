@@ -14,7 +14,8 @@ from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 import fatality
-from common import edit, finished_keyboard, identify, locks, stake_text, storage
+import weapons
+from common import edit, finished_keyboard, game_id, identify, locks, stake_text, storage
 
 A, B = "a", "b"   # a — создатель, стреляет первым
 HP_MAX = 100
@@ -248,10 +249,15 @@ def other(side: str) -> str:
     return B if side == A else A
 
 
+GRAB = -1  # вместо защиты — тянется за оружием
+
+
 def new_game(a: dict, b: dict | None = None, stake: str | None = None, flirt: bool = False) -> dict:
     return {"type": "duel", "flirt": flirt, "fatal": None, A: a, B: b, "stake": stake,
             "hp": {A: HP_MAX, B: HP_MAX},
             "wounds": {A: [], B: []}, "shooter": A, "aim": None, "block": None,
+            # оружие: что лежит на поле, что в руках, что кто хоть раз брал (для фаталити)
+            "loot": None, "armed": {A: None, B: None}, "taken": {A: [], B: []},
             "round": 1, "log": "", "finished": False, "winner": None}
 
 
@@ -283,6 +289,9 @@ def fighter(game: dict, side: str) -> str:
     elif game["wounds"][side]:
         wounds = ", ".join(dict.fromkeys(PARTS[i][1] for i in game["wounds"][side]))
         line += f"\n🩸 {wounds}"
+    tool = game.get("armed", {}).get(side)
+    if tool is not None and not game["finished"]:
+        line += f"\n🖐 В руках: {weapons.name(tool, bool(flirt))}"
     return line
 
 
@@ -307,6 +316,9 @@ def render_text(game: dict) -> str:
         s, d = game["shooter"], other(game["shooter"])
         aim = "✅ цель выбрана" if game["aim"] is not None else "⏳ выбирает, куда стрелять"
         block = "✅ защита выбрана" if game["block"] is not None else "⏳ выбирает, что прикрыть"
+        if game.get("loot") is not None:
+            parts.append(f"🎁 На поле: {weapons.name(game['loot'], bool(game.get('flirt')))}! "
+                         "Защищающийся может потянуться за оружием — но подставится под выстрел")
         parts.append(f"🔫 Стреляет {name_of(game, s)} — {aim}\n"
                      f"🛡 Защищается {name_of(game, d)} — {block}")
     return "\n\n".join(parts)
@@ -321,9 +333,19 @@ def fatality_text(game: dict) -> str:
         return f"💋 <b>ФАТАЛИТИ!</b> {w} выбирает, какой части тела {l} достанется…"
     part = fatality.PARTS[fatal["part"]][1]
     if fatal["action"] is None:
-        return f"💋 <b>ФАТАЛИТИ!</b> {w} выбирает {part}. Теперь — чем мучить?"
-    title, story = fatality.STORIES[(fatal["part"], fatal["action"])]
+        extra = " (🔓 открыто оружие из боя!)" if winner_tools(game) else ""
+        return f"💋 <b>ФАТАЛИТИ!</b> {w} выбирает {part}. Теперь — чем мучить?{extra}"
+    action = fatal["action"]
+    if action >= fatality.TOOL_ACTION_BASE:
+        title, story = fatality.TOOL_STORIES[(fatal["part"], action - fatality.TOOL_ACTION_BASE)]
+    else:
+        title, story = fatality.STORIES[(fatal["part"], action)]
     return f"💋 <b>ФАТАЛИТИ: «{title}»</b>\n{story.format(w=w, l=l)}"
+
+
+def winner_tools(game: dict) -> list[int]:
+    """Оружие, которое победитель хоть раз брал в этой игре."""
+    return game.get("taken", {}).get(game["winner"], [])
 
 
 def fatality_buttons(game: dict, pre: str) -> list[list[InlineKeyboardButton]] | None:
@@ -332,13 +354,14 @@ def fatality_buttons(game: dict, pre: str) -> list[list[InlineKeyboardButton]] |
     if not fatal:
         return [[InlineKeyboardButton(text="💋 Фаталити", callback_data=pre + "fx")]]
     if fatal["part"] is None:
-        items, code = fatality.PARTS, "fp"
+        items = [(f"fp{i}", label) for i, (label, _) in enumerate(fatality.PARTS)]
     elif fatal["action"] is None:
-        items, code = fatality.ACTIONS, "fa"
+        items = [(f"fa{i}", label) for i, (label, _) in enumerate(fatality.ACTIONS)]
+        items += [(f"fa{fatality.TOOL_ACTION_BASE + t}", "🔓 " + weapons.name(t, True))
+                  for t in winner_tools(game)]
     else:
         return None
-    buttons = [InlineKeyboardButton(text=label, callback_data=f"{pre}{code}{i}")
-               for i, (label, _) in enumerate(items)]
+    buttons = [InlineKeyboardButton(text=label, callback_data=pre + code) for code, label in items]
     return [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
 
 
@@ -360,6 +383,9 @@ def keyboard(game: dict, creator_id: int) -> InlineKeyboardMarkup:
             else InlineKeyboardButton(text=PARTS[i][0], callback_data=pre + str(i))
             for i in layout_row
         ])
+    if game.get("loot") is not None:
+        tool = weapons.name(game["loot"], bool(game.get("flirt")))
+        rows.append([InlineKeyboardButton(text=f"🖐 Схватить: {tool}", callback_data=pre + "g")])
     rows.append([InlineKeyboardButton(text="📖 Правила", callback_data=pre + "help")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -372,32 +398,75 @@ async def redraw(bot: Bot, gid: str, game: dict, creator_id: int) -> None:
 def resolve(game: dict) -> None:
     s, v = game["shooter"], other(game["shooter"])
     aim, block = game["aim"], game["block"]
+    flirt = bool(game.get("flirt"))
+    armed = game.setdefault("armed", {A: None, B: None})
+    taken = game.setdefault("taken", {A: [], B: []})
+    tool = armed.get(s)            # оружие стрелка (если брал в прошлом раунде)
+    grabbing = block == GRAB       # жертва вместо защиты тянется за оружием
+    loot = game.get("loot")
     names = {"s": name_of(game, s), "v": name_of(game, v), "part": PARTS[aim][2]}
-    header = (f"🎯 {names['s']} целится в {PARTS[aim][2]}\n"
-              f"🛡 {names['v']} прикрывает {PARTS[block][2]}")
+
+    header = f"🎯 {names['s']} целится в {PARTS[aim][2]}"
+    if tool is not None:
+        header += f" — в руках {weapons.name(tool, flirt)}!"
+    if grabbing:
+        header += f"\n🖐 {names['v']} тянется за {weapons.name(loot, flirt, 'ins')} и открывается!"
+    else:
+        header += f"\n🛡 {names['v']} прикрывает {PARTS[block][2]}"
 
     t = texts(game)
-    if aim == block:
+    if not grabbing and aim == block:
         text = random.choice(t["block"]).format(**names)
-    elif random.random() < MISS_CHANCE:
+        if tool is not None:
+            text += f"\nДаже с {weapons.name(tool, flirt, 'ins')} защиту не пробить 😤"
+    elif tool is None and not grabbing and random.random() < MISS_CHANCE:
         text = random.choice(t["miss"]).format(**names)
     else:
         dmg = random.randint(*PARTS[aim][3])
-        text = random.choice(t["hit"][aim]).format(**names)
+        if tool is not None:  # удар оружием: сильнее и со своей репликой
+            dmg = int(dmg * weapons.TOOLS[tool][3])
+            line = (weapons.FLIRT_LINES[tool][weapons.group(aim)] if flirt
+                    else random.choice(weapons.LINES[tool]))
+            text = line.format(**names)
+        else:
+            text = random.choice(t["hit"][aim]).format(**names)
+        if grabbing:
+            dmg = int(dmg * weapons.GRAB_PENALTY)
+            text += f"\n😱 {names['v']} подставляется, пока тянется за оружием!"
         if random.random() < CRIT_CHANCE:
             dmg = int(dmg * 1.5)
             text += "\n" + random.choice(t["crit"]).format(**names)
         game["hp"][v] = max(0, game["hp"][v] - dmg)
+
+        zone = outfit_zone(aim)
+        before = [outfit_zone(i) for i in game["wounds"][v]].count(zone)
         game["wounds"][v].append(aim)
-        if game.get("flirt"):  # одежда портится: 2-е и 3-е попадание в зону — новое событие
-            zone = outfit_zone(aim)
-            level = [outfit_zone(i) for i in game["wounds"][v]].count(zone)
-            if level in (2, 3):
+        if flirt and tool == weapons.SCISSORS:  # ножницы режут одежду — сразу на стадию больше
+            game["wounds"][v].append(aim)
+        if flirt:  # одежда портится: на 2-й и 3-й стадии — событие
+            level = min([outfit_zone(i) for i in game["wounds"][v]].count(zone), 3)
+            if before < 3 and level >= 2:
                 text += "\n" + random.choice(OUTFIT_EVENTS[zone][level]).format(**names)
-        text += f"\n<b>−{dmg} {'сухости' if game.get('flirt') else 'HP'}</b>"
+        text += f"\n<b>−{dmg} {'сухости' if flirt else 'HP'}</b>"
         if game["hp"][v] == 0:
             text += "\n\n" + random.choice(t["end"]).format(**names)
             game["finished"], game["winner"] = True, s
+
+    if tool is not None:  # оружие одноразовое
+        armed[s] = None
+    if grabbing:
+        game["loot"] = None
+        if not game["finished"]:
+            armed[v] = loot
+            if loot not in taken[v]:
+                taken[v].append(loot)
+            text += (f"\n🖐 {names['v']} хватает {weapons.name(loot, flirt, 'acc')}! "
+                     "Следующий выстрел будет мощнее.")
+    # на поле может появиться новое оружие
+    if (not game["finished"] and game.get("loot") is None
+            and all(x is None for x in armed.values()) and random.random() < weapons.LOOT_CHANCE):
+        game["loot"] = random.randrange(len(weapons.TOOLS))
+        text += f"\n\n🎁 На поле внезапно появилось оружие: {weapons.name(game['loot'], flirt)}!"
 
     game["log"] = f"{header}\n\n{text}"
     game["aim"] = game["block"] = None
@@ -406,9 +475,9 @@ def resolve(game: dict) -> None:
         game["round"] += 1
 
 
-@router.callback_query(F.inline_message_id, F.data.startswith(("d:", "dl:")))
+@router.callback_query(F.data.startswith(("d:", "dl:")))
 async def on_action(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     mode, creator_raw, action = cb.data.split(":")
     creator_id = int(creator_raw)
     flirt = mode == "dl"
@@ -436,17 +505,26 @@ async def on_action(cb: CallbackQuery, bot: Bot):
             return await cb.answer("Это не твоя дуэль 🙂 Вызови кого-нибудь сам через @-упоминание бота",
                                    show_alert=True)
 
-        part = int(action)
-        if side == game["shooter"]:
+        if action == "g":  # потянуться за оружием вместо защиты
+            if game.get("loot") is None:
+                return await cb.answer("Тут уже ничего не лежит")
+            if side == game["shooter"]:
+                return await cb.answer("Хватать может только тот, кто защищается — стрелку некогда 🙂")
+            if game["block"] is not None:
+                return await cb.answer("Защита уже выбрана, ждём выстрела")
+            game["block"] = GRAB
+            answer = (f"🖐 Тянешься за {weapons.name(game['loot'], bool(game.get('flirt')), 'ins')}… "
+                      "ты открыт(а) для выстрела!")
+        elif side == game["shooter"]:
             if game["aim"] is not None:
                 return await cb.answer("Цель уже выбрана, ждём защиту соперника")
-            game["aim"] = part
-            answer = f"🎯 Цель: {PARTS[part][1]}"
+            game["aim"] = int(action)
+            answer = f"🎯 Цель: {PARTS[game['aim']][1]}"
         else:
             if game["block"] is not None:
                 return await cb.answer("Защита уже выбрана, ждём выстрела")
-            game["block"] = part
-            answer = f"🛡 Прикрываешь: {PARTS[part][2]}"
+            game["block"] = int(action)
+            answer = f"🛡 Прикрываешь: {PARTS[game['block']][2]}"
         if joined:
             answer = "Вызов принят! " + answer
 
@@ -475,7 +553,11 @@ async def do_fatality(cb: CallbackQuery, bot: Bot, gid: str, game: dict, action:
         fatal["part"] = int(action[2:])
         answer = f"Выбрано: {fatality.PARTS[fatal['part']][0]}. Теперь — чем?"
     elif action.startswith("fa") and fatal and fatal["part"] is not None and fatal["action"] is None:
-        fatal["action"] = int(action[2:])
+        choice = int(action[2:])
+        tool = choice - fatality.TOOL_ACTION_BASE
+        if tool >= 0 and tool not in winner_tools(game):
+            return await cb.answer("Этого оружия у тебя в бою не было 😏")
+        fatal["action"] = choice
         answer = "💋 ФАТАЛИТИ!"
     else:
         return await cb.answer("Это уже выбрано")

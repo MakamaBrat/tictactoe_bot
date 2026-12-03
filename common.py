@@ -278,9 +278,21 @@ def finished_keyboard(rematch_data: str) -> InlineKeyboardMarkup:
     ])
 
 
+def game_id(cb) -> str:
+    """ID партии: inline-сообщение (игра через @бота) или обычное сообщение в чате (тест-режим)."""
+    if cb.inline_message_id:
+        return cb.inline_message_id
+    return f"m{cb.message.chat.id}_{cb.message.message_id}"
+
+
 async def edit(bot: Bot, gid: str, text: str, markup: InlineKeyboardMarkup) -> None:
+    if gid.startswith("m") and "_" in gid:  # обычное сообщение: m<chat_id>_<message_id>
+        chat_id, message_id = gid[1:].split("_", 1)
+        target = {"chat_id": int(chat_id), "message_id": int(message_id)}
+    else:
+        target = {"inline_message_id": gid}
     try:
-        await bot.edit_message_text(inline_message_id=gid, text=text, reply_markup=markup)
+        await bot.edit_message_text(text=text, reply_markup=markup, **target)
     except TelegramBadRequest as e:
         if "message is not modified" not in str(e):
             raise

@@ -13,7 +13,7 @@ import random
 from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
-from common import edit, finished_keyboard, identify, locks, stake_text, storage
+from common import edit, finished_keyboard, game_id, identify, locks, stake_text, storage
 
 FIELD = 10   # длина поля в клетках
 LANES = 3
@@ -127,9 +127,9 @@ async def redraw(bot: Bot, gid: str, game: dict, creator_id: int) -> None:
 
 
 # ---------------------------------------------------------------- ходы
-@router.callback_query(F.inline_message_id, F.data.startswith("a:"))
+@router.callback_query(F.data.startswith("a:"))
 async def on_action(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     _, creator_raw, action = cb.data.split(":")
     creator_id = int(creator_raw)
 

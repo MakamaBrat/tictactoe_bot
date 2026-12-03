@@ -5,7 +5,7 @@ import html
 from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
-from common import edit, finished_keyboard, identify, locks, stake_text, storage
+from common import edit, finished_keyboard, game_id, identify, locks, stake_text, storage
 
 X, O = "X", "O"
 EMOJI = {X: "❌", O: "⭕", "": "⬜"}
@@ -80,9 +80,9 @@ async def redraw(bot: Bot, gid: str, game: dict, creator_id: int) -> None:
     await edit(bot, gid, render_text(game), markup)
 
 
-@router.callback_query(F.inline_message_id, F.data.startswith("t:"))
+@router.callback_query(F.data.startswith("t:"))
 async def on_cell(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     parts = cb.data.split(":")
     creator_id, cell = int(parts[1]), int(parts[2])
     stake_code = parts[3] if len(parts) > 3 else ""  # у сообщений, отправленных старой версией бота
@@ -129,9 +129,9 @@ async def on_cell(cb: CallbackQuery, bot: Bot):
         await cb.answer()
 
 
-@router.callback_query(F.inline_message_id, F.data == "r")
+@router.callback_query(F.data == "r")
 async def on_rematch(cb: CallbackQuery, bot: Bot):
-    gid = cb.inline_message_id
+    gid = game_id(cb)
     async with locks[gid]:
         game = storage.get_game(gid)
         if game is None:
