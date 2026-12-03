@@ -6,12 +6,21 @@
 """
 
 import asyncio
+import html
 import random
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, F, Router
+from aiogram.enums import ParseMode
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
+    Message,
+)
 
 import air_battle
 import bomb
@@ -20,9 +29,8 @@ import fatality
 import flirt_duel
 import roulette
 import rps
-import tickle
 import tictactoe
-from common import game_id, short_name, storage
+from common import game_id, locks, short_name, storage
 
 BOT_UID = 0
 BOT_PLAYER = {"id": BOT_UID, "name": "🤖 Бот"}
@@ -36,7 +44,6 @@ TEST_GAMES = {
     "l": (flirt_duel, "💦 Флирт-дуэль 18+"),
     "u": (roulette, "🎰 Русская рулетка"),
     "k": (rps, "✊ Камень-ножницы-бумага"),
-    "f": (tickle, "🪶 Щекотка пером"),
     "w": (bomb, "💣 Бомба"),
     "a": (air_battle, "⚔️ Воздушный бой"),
 }
@@ -48,7 +55,6 @@ HANDLERS = {
     "roulette": (roulette.on_action, "u", "a"),
     "rps": (rps.on_action, "k", "a"),
     "bomb": (bomb.on_action, "w", "a"),
-    "tickle": (tickle.on_action, "f", "a"),
 }
 
 router = Router()
@@ -75,9 +81,8 @@ async def on_test_menu(cb: CallbackQuery):
     await cb.answer()
 
 
-@router.callback_query(F.data.startswith("test:"))
-async def on_test_pick(cb: CallbackQuery, bot: Bot):
-    module, title = TEST_GAMES[cb.data.split(":")[1]]
+async def start_test_game(cb: CallbackQuery, bot: Bot, key: str) -> None:
+    module, title = TEST_GAMES[key]
     gid = game_id(cb)
     me = {"id": cb.from_user.id, "name": short_name(cb.from_user)}
     storage.save_name(me["id"], me["name"])
@@ -85,6 +90,39 @@ async def on_test_pick(cb: CallbackQuery, bot: Bot):
     storage.save_game(gid, game)
     await module.redraw(bot, gid, game, me["id"])
     await cb.answer(f"{title} против бота 🤖")
+
+
+@router.callback_query(F.data.startswith("test:"))
+async def on_test_pick(cb: CallbackQuery, bot: Bot):
+    """Выбор игры в меню /test (личка или чат, где бот состоит)."""
+    await start_test_game(cb, bot, cb.data.split(":")[1])
+
+
+def test_inline_result(me: dict) -> InlineQueryResultArticle:
+    """Пункт в меню @бота: тест против бота прямо в любом чате."""
+    buttons = [InlineKeyboardButton(text=title, callback_data=f"tp:{me['id']}:{key}")
+               for key, (_, title) in TEST_GAMES.items()]
+    text = (f"🧪 <b>Тест-режим</b>\n\n{html.escape(me['name'])} играет против бота 🤖 — "
+            "он ходит сам. Выбери игру 👇")
+    return InlineQueryResultArticle(
+        id="test-vs-bot",
+        title="🧪 Тест: игра против бота",
+        description="Потренироваться одному — бот сам делает ходы",
+        input_message_content=InputTextMessageContent(message_text=text, parse_mode=ParseMode.HTML),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[buttons[i:i + 2] for i in range(0, len(buttons), 2)]),
+    )
+
+
+@router.callback_query(F.data.startswith("tp:"))
+async def on_inline_test_pick(cb: CallbackQuery, bot: Bot):
+    """Выбор игры в тест-сообщении, отправленном через @бота."""
+    _, creator_raw, key = cb.data.split(":")
+    if cb.from_user.id != int(creator_raw):
+        return await cb.answer("Это тест для того, кто его отправил 🙂 Запусти свой через @-упоминание бота")
+    async with locks[game_id(cb)]:
+        if storage.get_game(game_id(cb)) is not None:
+            return await cb.answer("Игра уже выбрана")
+        await start_test_game(cb, bot, key)
 
 
 # ---------------------------------------------------------------- ходы бота
@@ -163,26 +201,8 @@ def bomb_move(game: dict, side: str) -> str | None:
     return str(random.choice([i for i in range(len(bomb.WIRES)) if i not in game["cut"]]))
 
 
-def tickle_move(game: dict, side: str) -> str | None:
-    if game["finished"]:
-        return None
-    if side == tickle.T:  # бот щекочет: сначала разведка, потом по найденным слабым местам
-        if game["aim"] is not None:
-            return None
-        tried = {z: r for z, r in game["history"]}
-        weak = [z for z, r in tried.items() if r == 2]
-        untested = [z for z in range(len(tickle.ZONES)) if z not in tried]
-        if weak and (not untested or random.random() < 0.6):
-            return str(random.choice(weak))
-        return str(random.choice(untested or range(len(tickle.ZONES))))
-    if game["cover"] is not None:  # бот — жертва: чаще прикрывает свои слабые места
-        return None
-    weak = [i for i, s in enumerate(game["sens"]) if s == 2]
-    return str(random.choice(weak) if random.random() < 0.6 else random.randrange(len(tickle.ZONES)))
-
-
 MOVES = {"ttt": ttt_move, "air": air_move, "duel": duel_move, "roulette": roulette_move,
-         "rps": rps_move, "bomb": bomb_move, "tickle": tickle_move}
+         "rps": rps_move, "bomb": bomb_move}
 
 
 async def _noop(*args, **kwargs):

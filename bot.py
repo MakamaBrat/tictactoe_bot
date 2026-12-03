@@ -32,7 +32,6 @@ import duel
 import flirt_duel
 import roulette
 import rps
-import tickle
 import tictactoe
 from common import game_id, locks, short_name, spoiler, STAKE_MAX_LEN, STAKE_PRESETS, storage
 
@@ -54,9 +53,8 @@ async def cmd_start(message: Message, bot: Bot):
         "💦 <b>Флирт-дуэль</b> 18+ — та же дуэль, но водяными пистолетами и с флиртом\n"
         "🎰 <b>Русская рулетка</b> — один патрон, жмите на курок по очереди\n"
         "✊ <b>Камень-ножницы-бумага</b> — проигравший раунд получает наказание\n"
-        "🪶 <b>Щекотка пером</b> — ищи слабые места, пока жертва держит покерфейс\n"
         "💣 <b>Бомба</b> — режьте провода, один взрывает, один спасает\n\n"
-        "🎯 Можно играть на ставку: пупок, обнимашки, мостик, щекотка или своя — "
+        "🎯 Можно играть на ставку: обнимашки, мостик, щекотка или своя — "
         "напиши её после имени бота\n\n"
         f"Напиши <code>@{me.username}</code> в любом чате и выбери игру, "
         "или нажми кнопку ниже 👇\n\n"
@@ -72,7 +70,6 @@ GAMES = {
     "l": (flirt_duel, "💦 Флирт-дуэль 18+", "Водяные пистолеты, мокрые футболки и флирт"),
     "u": (roulette, "🎰 Русская рулетка", "Один патрон из шести. Жмите на курок по очереди"),
     "k": (rps, "✊ Камень-ножницы-бумага", "Проигравший раунд получает наказание: щелбан, щекотка…"),
-    "f": (tickle, "🪶 Щекотка пером", "Ищи слабые места жертвы, пока она держит покерфейс"),
     "w": (bomb, "💣 Бомба", "Режьте провода по очереди: один взрывает, один спасает"),
     "a": (air_battle, "⚔️ Воздушный бой", "Бросай кубик и сбивай самолёты соперника"),
 }
@@ -123,7 +120,7 @@ async def inline_games(query: InlineQuery):
         presets = [p for p in STAKE_PRESETS if text.lower() in p.lower() and p != text]
         results = [stake_result(me, text)] + [stake_result(me, p) for p in presets]
     else:
-        results = [game_result(key, me) for key in GAMES]
+        results = [game_result(key, me) for key in GAMES] + [autoplay.test_inline_result(me)]
         results += [stake_result(me, p) for p in STAKE_PRESETS]
     await query.answer(results[:50], cache_time=1, is_personal=True)
 
@@ -165,7 +162,7 @@ def create_dispatcher() -> Dispatcher:
     """Вызывать один раз на процесс: роутер нельзя подключить к двум диспетчерам."""
     dp = Dispatcher()
     dp.include_routers(router, tictactoe.router, air_battle.router, duel.router,
-                       roulette.router, rps.router, bomb.router, tickle.router, autoplay.router)
+                       roulette.router, rps.router, bomb.router, autoplay.router)
     dp.callback_query.middleware(autoplay.AutoplayMiddleware())  # в тест-режиме бот ходит сам
     return dp
 
