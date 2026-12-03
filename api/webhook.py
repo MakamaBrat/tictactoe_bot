@@ -36,19 +36,22 @@ except Exception as e:  # noqa: BLE001
     STARTUP_ERROR = f"{type(e).__name__}: {e}"
     logging.error("Бот не запустился:\n%s", traceback.format_exc())
 
-ENV_CHECKS = [
-    ("BOT_TOKEN", ["BOT_TOKEN"]),
-    ("WEBHOOK_SECRET", ["WEBHOOK_SECRET"]),
-    ("база Redis", ["KV_REST_API_URL", "UPSTASH_REDIS_REST_URL", "REDIS_URL", "KV_URL"]),
-]
+def redis_var_names() -> list[str]:
+    """Названия (не значения!) переменных, похожих на настройки Redis."""
+    return sorted(n for n in os.environ if ("REDIS" in n or "KV_" in n or n.startswith("KV")) and os.environ[n])
+
+
+def checks() -> list[tuple[str, bool, str]]:
+    redis = redis_var_names()
+    return [
+        ("BOT_TOKEN", bool(os.getenv("BOT_TOKEN")), ""),
+        ("WEBHOOK_SECRET", bool(os.getenv("WEBHOOK_SECRET")), ""),
+        ("база Redis", bool(redis), f" (переменные: {', '.join(redis)})" if redis else ""),
+    ]
 
 
 def diagnostics() -> str:
-    lines = []
-    for title, names in ENV_CHECKS:
-        found = [n for n in names if os.getenv(n)]
-        mark = "✅" if found else "❌"
-        lines.append(f"{mark} {title}" + (f" ({', '.join(found)})" if found and found != [title] else ""))
+    lines = [f"{'✅' if ok else '❌'} {title}{extra}" for title, ok, extra in checks()]
     if STARTUP_ERROR:
         lines.append(f"\n❌ Ошибка запуска: {STARTUP_ERROR}")
     else:
@@ -86,8 +89,7 @@ class handler(BaseHTTPRequestHandler):
         self._reply(200, "ok")
 
     def do_GET(self):
-        ok = STARTUP_ERROR is None and all(
-            any(os.getenv(n) for n in names) for _, names in ENV_CHECKS)
+        ok = STARTUP_ERROR is None and all(passed for _, passed, _ in checks())
         head = ("Бот работает. Telegram шлёт сюда обновления методом POST." if ok
                 else "Бот не готов — чего-то не хватает:")
         self._reply(200 if ok else 500, f"{head}\n\n{diagnostics()}")

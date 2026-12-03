@@ -151,14 +151,38 @@ class RedisUrlStorage(RedisStorage):
         return self.client.execute_command(*args)
 
 
+REST_PAIRS = [("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"),
+              ("KV_REST_API_URL", "KV_REST_API_TOKEN")]
+URL_NAMES = ["REDIS_URL", "KV_URL"]
+
+
+def _matches(name: str, base: str) -> bool:
+    """REDIS_URL подходит и как есть, и с приставкой от Vercel (STORAGE_REDIS_URL и т.п.)."""
+    return name == base or name.endswith("_" + base)
+
+
+def find_redis_config() -> tuple[str, ...] | None:
+    """('rest', url, token) или ('url', redis_url) — ищет переменные с любой приставкой."""
+    env = sorted(os.environ.items(), key=lambda kv: len(kv[0]))  # без приставки — первыми
+    for url_name, token_name in REST_PAIRS:
+        for name, value in env:
+            if value and _matches(name, url_name):
+                token = os.getenv(name[: -len(url_name)] + token_name)
+                if token:
+                    return "rest", value, token
+    for base in URL_NAMES:
+        for name, value in env:
+            if _matches(name, base) and value.startswith(("redis://", "rediss://")):
+                return "url", value
+    return None
+
+
 def make_storage():
-    url = os.getenv("UPSTASH_REDIS_REST_URL") or os.getenv("KV_REST_API_URL")
-    token = os.getenv("UPSTASH_REDIS_REST_TOKEN") or os.getenv("KV_REST_API_TOKEN")
-    if url and token:
-        return RedisStorage(url, token)
-    redis_url = os.getenv("REDIS_URL") or os.getenv("KV_URL")
-    if redis_url:
-        return RedisUrlStorage(redis_url)
+    config = find_redis_config()
+    if config and config[0] == "rest":
+        return RedisStorage(config[1], config[2])
+    if config:
+        return RedisUrlStorage(config[1])
     if os.getenv("VERCEL"):
         raise RuntimeError("Не подключена база Redis. В Vercel: Storage → Create Database → "
                            "Upstash (Redis) → Connect to project, потом Redeploy")
