@@ -1,11 +1,20 @@
-"""Общие вещи для всех игр: хранилище, блокировки, отрисовка сообщений."""
+"""Общие вещи для всех игр: настройки из окружения, хранилище, блокировки, отрисовка.
+
+Хранилище выбирается по переменным окружения:
+- есть UPSTASH_REDIS_REST_URL/TOKEN (или KV_REST_API_URL/TOKEN от Vercel) — Upstash Redis
+  (нужно на Vercel: там нет постоянного диска);
+- иначе — локальный файл games.db (SQLite).
+"""
 
 import asyncio
 import hashlib
 import html
 import json
+import os
 import sqlite3
+import urllib.request
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from aiogram import Bot
@@ -14,9 +23,31 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "games.db"
+TTL_SECONDS = 60 * 60 * 24 * 30  # в Redis партии, имена и ставки живут 30 дней
 
 
-class Storage:
+def load_env_file() -> None:
+    """Подхватить переменные из .env (для локального запуска). Окружение важнее файла."""
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_env_file()
+
+
+def stake_code(text: str) -> str:
+    """Короткий код ставки (в callback_data влезает только 64 байта)."""
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+
+class SqliteStorage:
     def __init__(self, path):
         self.db = sqlite3.connect(path)
         self.db.execute("CREATE TABLE IF NOT EXISTS games (id TEXT PRIMARY KEY, data TEXT)")
@@ -25,8 +56,7 @@ class Storage:
         self.db.commit()
 
     def save_stake(self, text: str) -> str:
-        """Сохранить текст ставки и вернуть короткий код (в callback_data влезает только 64 байта)."""
-        code = hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+        code = stake_code(text)
         self.db.execute("INSERT OR REPLACE INTO stakes (code, text) VALUES (?, ?)", (code, text))
         self.db.commit()
         return code
@@ -53,8 +83,104 @@ class Storage:
         self.db.commit()
 
 
-storage = Storage(DB_PATH)
-locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+# старое имя класса — чтобы не ломать скрипты, которые его используют
+Storage = SqliteStorage
+
+
+class RedisStorage:
+    """Upstash Redis через REST API: POST на URL с JSON-массивом команды."""
+
+    def __init__(self, url: str, token: str):
+        self.url = url.rstrip("/")
+        self.token = token
+
+    def command(self, *args):
+        req = urllib.request.Request(
+            self.url,
+            data=json.dumps([str(a) for a in args]).encode("utf-8"),
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        if "error" in body:
+            raise RuntimeError(f"Upstash Redis: {body['error']}")
+        return body.get("result")
+
+    def _set(self, key: str, value: str) -> None:
+        self.command("SET", key, value, "EX", TTL_SECONDS)
+
+    def save_stake(self, text: str) -> str:
+        code = stake_code(text)
+        self._set(f"stake:{code}", text)
+        return code
+
+    def get_stake(self, code: str) -> str | None:
+        return self.command("GET", f"stake:{code}")
+
+    def get_game(self, gid: str) -> dict | None:
+        raw = self.command("GET", f"game:{gid}")
+        return json.loads(raw) if raw else None
+
+    def save_game(self, gid: str, game: dict) -> None:
+        self._set(f"game:{gid}", json.dumps(game, ensure_ascii=False))
+
+    def get_name(self, uid: int) -> str | None:
+        return self.command("GET", f"name:{uid}")
+
+    def save_name(self, uid: int, name: str) -> None:
+        self._set(f"name:{uid}", name)
+
+    def try_lock(self, key: str, ttl_ms: int) -> bool:
+        return self.command("SET", key, "1", "NX", "PX", ttl_ms) == "OK"
+
+    def unlock(self, key: str) -> None:
+        self.command("DEL", key)
+
+
+def make_storage():
+    url = os.getenv("UPSTASH_REDIS_REST_URL") or os.getenv("KV_REST_API_URL")
+    token = os.getenv("UPSTASH_REDIS_REST_TOKEN") or os.getenv("KV_REST_API_TOKEN")
+    if url and token:
+        return RedisStorage(url, token)
+    if os.getenv("VERCEL"):
+        raise RuntimeError("На Vercel нужна база Upstash Redis: подключи её во вкладке Storage "
+                           "(переменные UPSTASH_REDIS_REST_URL/TOKEN или KV_REST_API_URL/TOKEN)")
+    return SqliteStorage(DB_PATH)
+
+
+storage = make_storage()
+
+
+class GameLocks:
+    """`async with locks[gid]:` — одна партия обрабатывается одним нажатием за раз.
+    Локально — asyncio.Lock, на Vercel (несколько копий бота) — блокировка в Redis."""
+
+    def __init__(self):
+        self._local: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def __getitem__(self, gid: str):
+        if isinstance(storage, RedisStorage):
+            return self._redis_lock(gid)
+        return self._local[gid]
+
+    @asynccontextmanager
+    async def _redis_lock(self, gid: str):
+        key = f"lock:{gid}"
+        locked = False
+        for _ in range(50):  # ждём до ~5 секунд, потом всё равно обрабатываем
+            if storage.try_lock(key, 5000):
+                locked = True
+                break
+            await asyncio.sleep(0.1)
+        try:
+            yield
+        finally:
+            if locked:
+                storage.unlock(key)
+
+
+locks = GameLocks()
 
 
 # ---------------------------------------------------------------- ставки (для всех игр)

@@ -7,12 +7,30 @@
 1. `/newbot` — создать бота и получить токен.
 2. `/setinline` → выбрать бота → ввести подсказку, например `Игра...` (без этого inline-режим не работает).
 
-## Запуск
+## Запуск на своём компьютере
 ```powershell
 pip install -r requirements.txt
 copy .env.example .env   # вписать свой токен в .env
 python bot.py
 ```
+Если бот уже подключён к Vercel, сначала выключи webhook: `python set_webhook.py --delete`.
+
+## Деплой на Vercel
+На Vercel бот работает через webhook (`api/webhook.py`), а партии хранит в Upstash Redis
+(на Vercel нет постоянного диска, `games.db` там не живёт).
+
+1. Залей проект на GitHub (файлы `.env` и `games.db` в репозиторий не попадают — см. `.gitignore`).
+2. Vercel → **Add New → Project** → импортируй репозиторий → Framework Preset: **Other** → **Deploy**.
+3. Проект → **Storage → Create Database → Upstash (Redis)** → подключи к проекту.
+   Переменные `KV_REST_API_URL` / `KV_REST_API_TOKEN` (или `UPSTASH_REDIS_REST_URL` / `_TOKEN`) добавятся сами.
+4. Проект → **Settings → Environment Variables** → добавь:
+   - `BOT_TOKEN` — токен от @BotFather;
+   - `WEBHOOK_SECRET` — длинная случайная строка (буквы, цифры, `_`, `-`).
+5. **Deployments → ⋯ → Redeploy**, чтобы новые переменные подхватились.
+6. У себя на компьютере (в `.env` те же `BOT_TOKEN` и `WEBHOOK_SECRET`):
+   `python set_webhook.py https://<проект>.vercel.app`
+7. Проверка: `https://<проект>.vercel.app/api/webhook` в браузере пишет «Бот работает»,
+   `python set_webhook.py --info` показывает URL и последнюю ошибку, если она была.
 
 ## Как играть
 В любом чате набери `@имя_бота` и выбери игру.
@@ -65,4 +83,6 @@ python bot.py
 - `duel.py` — дуэль
 - `roulette.py`, `rps.py`, `tickle.py`, `bomb.py` — рулетка, камень-ножницы-бумага, щекотка, бомба
 - `air_battle.py` — воздушный бой (длина поля — `FIELD`)
-- `common.py` — хранилище партий (`games.db`), общие кнопки
+- `common.py` — настройки из окружения, хранилище партий (Upstash Redis или `games.db`), общие кнопки
+- `api/webhook.py` — точка входа для Vercel
+- `set_webhook.py` — подключить/отключить webhook

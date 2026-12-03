@@ -32,7 +32,7 @@ import roulette
 import rps
 import tickle
 import tictactoe
-from common import BASE_DIR, STAKE_MAX_LEN, STAKE_PRESETS, locks, short_name, storage
+from common import STAKE_MAX_LEN, STAKE_PRESETS, locks, short_name, storage
 
 router = Router()
 
@@ -143,25 +143,38 @@ async def on_pick_game(cb: CallbackQuery, bot: Bot):
 
 
 def load_token() -> str:
+    # .env уже подхвачен в common.py; на Vercel токен берётся из Environment Variables
     token = os.getenv("BOT_TOKEN")
-    env_file = BASE_DIR / ".env"
-    if not token and env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.strip().startswith("BOT_TOKEN="):
-                token = line.split("=", 1)[1].strip().strip('"').strip("'")
     if not token:
-        raise SystemExit("Не найден BOT_TOKEN. Создайте файл .env с BOT_TOKEN=... (см. .env.example)")
+        raise SystemExit("Не найден BOT_TOKEN. Локально — файл .env с BOT_TOKEN=... (см. .env.example), "
+                         "на Vercel — Settings → Environment Variables")
     return token
 
 
-async def main():
-    logging.basicConfig(level=logging.INFO)
-    bot = Bot(load_token(), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+def create_bot() -> Bot:
+    return Bot(load_token(), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+
+
+def create_dispatcher() -> Dispatcher:
+    """Вызывать один раз на процесс: роутер нельзя подключить к двум диспетчерам."""
     dp = Dispatcher()
     dp.include_routers(router, tictactoe.router, air_battle.router, duel.router,
                        roulette.router, rps.router, bomb.router, tickle.router)
+    return dp
+
+
+async def main():
+    """Локальный запуск (long polling). На Vercel бот работает через api/webhook.py."""
+    logging.basicConfig(level=logging.INFO)
+    bot = create_bot()
+    info = await bot.get_webhook_info()
+    if info.url:
+        await bot.session.close()
+        raise SystemExit(f"У бота включён webhook ({info.url}) — он уже работает на Vercel.\n"
+                         "Чтобы запустить локально, сначала выключи его: python set_webhook.py --delete")
+    dp = create_dispatcher()
     me = await bot.me()
-    logging.info("Бот @%s запущен", me.username)
+    logging.info("Бот @%s запущен (polling), хранилище: %s", me.username, type(storage).__name__)
     await dp.start_polling(bot)
 
 
